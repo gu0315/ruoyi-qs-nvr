@@ -128,6 +128,20 @@ public class ByeRequestProcessor extends SIPRequestProcessorParent implements In
                     }
                 }
 
+                // 设备主动结束点播/回放：如果平台仍在等待流到达，立即结束等待，避免前端一直挂起
+                if (ssrcTransaction.getPlatformId() == null) {
+                    try {
+                        RtpServerParam cancelParam = new RtpServerParam();
+                        cancelParam.setMediaServerId(ssrcTransaction.getMediaServerId());
+                        cancelParam.setApp(ssrcTransaction.getApp());
+                        cancelParam.setStream(ssrcTransaction.getStream());
+                        cancelParam.setSsrc(ssrcTransaction.getSsrc());
+                        remoteZlmService.cancelRtpWait(ssrcTransaction.getMediaServerId(), cancelParam, SecurityConstants.INNER);
+                    } catch (Exception e) {
+                        log.error("[结束等待收流失败] stream: {}, error: ", ssrcTransaction.getStream(), e);
+                    }
+                }
+
                 // 清理会话
                 sessionManager.removeByCallId(callId);
                 log.info("[会话已清理] callId: {}", callId);

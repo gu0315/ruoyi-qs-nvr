@@ -113,6 +113,13 @@ public class Gb28181ApiController {
                 ResponseEvent responseEvent = (ResponseEvent) eventResult.event;
                 String contentString = new String(responseEvent.getResponse().getRawContent());
 
+                String mismatch = checkAnswerTransport(device, contentString);
+                if (mismatch != null) {
+                    abortMismatchedInvite(device, rtpServer, "点播", mismatch);
+                    future.complete(R.fail(mismatch));
+                    return;
+                }
+
                 if (device.getStreamMode().equalsIgnoreCase("TCP-ACTIVE")) {
                     String substring = contentString.indexOf("y=") > 0
                             ? contentString.substring(0, contentString.indexOf("y="))
@@ -144,7 +151,7 @@ public class Gb28181ApiController {
                 sessionManager.removeByStream(rtpServer.getApp(), rtpServer.getStream());
                 remoteZlmService.releaseSsrc(rtpServer.getMediaServerId(), rtpServer.getSsrc(), SecurityConstants.INNER);
                 remoteZlmService.closeRTPServer(rtpServer.getMediaServerId(), rtpServer, SecurityConstants.INNER);
-                future.complete(R.fail("国标28181请求预览视频流失败"));
+                future.complete(R.fail("国标28181请求预览视频流失败: " + event.statusCode + " " + event.msg));
             }, userSetting.getPlayTimeout().longValue());
         } catch (Exception e) {
             log.error("发送国标播放sip错误 deviceId:{}", rtpServer.getGbDeviceId(), e);
@@ -155,7 +162,8 @@ public class Gb28181ApiController {
         }
 
         try {
-            return future.get(userSetting.getPlayTimeout().longValue(), TimeUnit.SECONDS);
+            // playTimeout 单位为毫秒
+            return future.get(userSetting.getPlayTimeout().longValue(), TimeUnit.MILLISECONDS);
         } catch (Exception e) {
             log.error("等待播放响应超时或出错 deviceId:{}", rtpServer.getGbDeviceId(), e);
             remoteZlmService.releaseSsrc(rtpServer.getMediaServerId(), rtpServer.getSsrc(), SecurityConstants.INNER);
@@ -184,6 +192,13 @@ public class Gb28181ApiController {
             sipCommander.playbackStreamCmd(device, rtpServer, (eventResult) -> {
                 ResponseEvent responseEvent = (ResponseEvent) eventResult.event;
                 String contentString = new String(responseEvent.getResponse().getRawContent());
+
+                String mismatch = checkAnswerTransport(device, contentString);
+                if (mismatch != null) {
+                    abortMismatchedInvite(device, rtpServer, "回放", mismatch);
+                    future.complete(R.fail(mismatch));
+                    return;
+                }
 
                 if (device.getStreamMode().equalsIgnoreCase("TCP-ACTIVE")) {
                     String substring = contentString.indexOf("y=") > 0
@@ -216,7 +231,7 @@ public class Gb28181ApiController {
                 sessionManager.removeByStream(rtpServer.getApp(), rtpServer.getStream());
                 remoteZlmService.releaseSsrc(rtpServer.getMediaServerId(), rtpServer.getSsrc(), SecurityConstants.INNER);
                 remoteZlmService.closeRTPServer(rtpServer.getMediaServerId(), rtpServer, SecurityConstants.INNER);
-                future.complete(R.fail("国标28181请求回放视频流失败"));
+                future.complete(R.fail("国标28181请求回放视频流失败: " + event.statusCode + " " + event.msg));
             }, userSetting.getPlayTimeout().longValue());
         } catch (Exception e) {
             log.error("发送国标回放sip错误 deviceId:{}", rtpServer.getGbDeviceId(), e);
@@ -227,13 +242,67 @@ public class Gb28181ApiController {
         }
 
         try {
-            return future.get(userSetting.getPlayTimeout().longValue(), TimeUnit.SECONDS);
+            // playTimeout 单位为毫秒
+            return future.get(userSetting.getPlayTimeout().longValue(), TimeUnit.MILLISECONDS);
         } catch (Exception e) {
             log.error("等待回放响应超时或出错 deviceId:{}", rtpServer.getGbDeviceId(), e);
             remoteZlmService.releaseSsrc(rtpServer.getMediaServerId(), rtpServer.getSsrc(), SecurityConstants.INNER);
             remoteZlmService.closeRTPServer(rtpServer.getMediaServerId(), rtpServer, SecurityConstants.INNER);
             sessionManager.removeByStream(rtpServer.getApp(), rtpServer.getStream());
             return R.fail(false, "国标28181请求回放视频流超时或出错");
+        }
+    }
+
+    /**
+     * 校验设备 200 OK 应答 SDP 中的媒体传输方式是否与平台请求一致。
+     * 平台按设备流模式在 ZLM 上开的是 TCP 或 UDP 收流端口，设备若擅自改用另一种传输方式，ZLM 将收不到任何数据。
+     *
+     * @param device        国标设备
+     * @param answerSdp     设备应答的 SDP
+     * @return 不一致时返回错误信息，一致或无法判断时返回 null
+     */
+    private String checkAnswerTransport(Device device, String answerSdp) {
+        if (answerSdp == null || device.getStreamMode() == null) {
+            return null;
+        }
+        String mediaLine = null;
+        for (String line : answerSdp.split("\r?\n")) {
+            if (line.trim().startsWith("m=video")) {
+                mediaLine = line.trim();
+                break;
+            }
+        }
+        if (mediaLine == null) {
+            return null;
+        }
+        // m=video <port> <proto> <fmt...>
+        String[] parts = mediaLine.split("\\s+");
+        if (parts.length < 3) {
+            return null;
+        }
+        boolean answerTcp = parts[2].toUpperCase().contains("TCP");
+        boolean requestTcp = device.getStreamMode().toUpperCase().startsWith("TCP");
+        if (answerTcp == requestTcp) {
+            return null;
+        }
+        return String.format("设备应答的媒体传输方式(%s)与平台请求(%s)不一致，平台无法收流，请检查设备端实现或将设备流模式改为%s",
+                answerTcp ? "TCP" : "UDP", device.getStreamMode(), answerTcp ? "TCP" : "UDP");
+    }
+
+    /**
+     * 传输方式不一致时主动挂断会话并释放收流资源
+     */
+    private void abortMismatchedInvite(Device device, RtpServerParam rtpServer, String action, String reason) {
+        log.warn("[国标{}] 应答SDP不匹配，主动挂断 deviceId: {}, channelId: {}, stream: {}, 原因: {}",
+                action, rtpServer.getGbDeviceId(), rtpServer.getGbChannelId(), rtpServer.getStream(), reason);
+        try {
+            // 发送 BYE，并清理会话、释放 SSRC、关闭收流端口
+            sipCommander.stopStreamCmd(device, rtpServer);
+        } catch (Exception e) {
+            log.error("[国标{}] 挂断不匹配的会话失败 deviceId: {}", action, rtpServer.getGbDeviceId(), e);
+            sessionManager.removeByStream(rtpServer.getApp(), rtpServer.getStream());
+            remoteZlmService.releaseSsrc(rtpServer.getMediaServerId(), rtpServer.getSsrc(), SecurityConstants.INNER);
+            remoteZlmService.closeRTPServer(rtpServer.getMediaServerId(), rtpServer, SecurityConstants.INNER);
         }
     }
 

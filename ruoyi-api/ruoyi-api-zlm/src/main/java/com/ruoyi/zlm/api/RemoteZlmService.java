@@ -39,6 +39,16 @@ public interface RemoteZlmService {
     R<Void> closeRTPServer(@PathVariable String mediaServerId, @RequestBody RtpServerParam rtpServer, @RequestHeader(SecurityConstants.FROM_SOURCE) String inner);
 
     /**
+     * 设备主动结束会话（BYE）时，立即结束仍在等待流到达的点播/回放请求
+     *
+     * @param mediaServerId
+     * @param rtpServer     需要 stream
+     * @param inner
+     */
+    @PostMapping("/api/zlm/cancelRtpWait/{mediaServerId}")
+    R<Void> cancelRtpWait(@PathVariable String mediaServerId, @RequestBody RtpServerParam rtpServer, @RequestHeader(SecurityConstants.FROM_SOURCE) String inner);
+
+    /**
      * 连接rtp服务
      *
      * @param mediaServerId

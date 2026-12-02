@@ -42,6 +42,11 @@ public class RemoteZlmFallbackFactory implements FallbackFactory<RemoteZlmServic
             }
 
             @Override
+            public R<Void> cancelRtpWait(String mediaServerId, RtpServerParam rtpServer, String inner) {
+                return R.fail("zlm接口服务调用失败，cancelRtpWait:" + throwable.getMessage());
+            }
+
+            @Override
             public R<Boolean> connectRtpServer(String mediaServerId, String address, int port, String stream, String inner) {
                 return R.fail("zlm接口服务调用失败，connectRtpServer:" + throwable.getMessage());
             }

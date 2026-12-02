@@ -15,10 +15,12 @@ import com.ruoyi.zlm.api.RemoteZlmCloudRecordService;
 import com.ruoyi.zlm.api.domain.*;
 import com.ruoyi.common.core.enums.LiveStreamType;
 import com.ruoyi.gb28181.api.utils.DateUtil;
+import com.ruoyi.zlm.common.InviteErrorCode;
 import com.ruoyi.zlm.common.InviteSessionType;
 import com.ruoyi.zlm.service.ErrorCallback;
 import com.ruoyi.zlm.service.IDevicePlayService;
 import com.ruoyi.zlm.service.IMediaServerService;
+import com.ruoyi.zlm.service.IReceiveRtpServerService;
 import com.ruoyi.zlm.service.IZlmCloudRecordService;
 import com.ruoyi.zlm.session.SSRCFactory;
 import lombok.extern.slf4j.Slf4j;
@@ -44,6 +46,9 @@ public class ZlmApiController {
 
     @Autowired
     private IMediaServerService mediaServerService;
+
+    @Autowired
+    private IReceiveRtpServerService receiveRtpServerService;
 
     @Autowired
     private IDevicePlayService devicePlayService;
@@ -85,6 +90,19 @@ public class ZlmApiController {
     R<Void> closeRTPServer(@PathVariable String mediaServerId, @RequestBody RtpServerParam rtpServer) {
         ZlmMediaServer mediaServer = mediaServerService.getOneFromDatabase(mediaServerId);
         mediaServerService.closeRTPServer(mediaServer, rtpServer.getStream());
+        return R.ok();
+    }
+
+    /**
+     * 设备主动结束会话（BYE）时，立即结束仍在等待流到达的点播/回放请求
+     *
+     * @param mediaServerId
+     * @param rtpServer
+     */
+    @PostMapping("/cancelRtpWait/{mediaServerId}")
+    R<Void> cancelRtpWait(@PathVariable String mediaServerId, @RequestBody RtpServerParam rtpServer) {
+        receiveRtpServerService.cancelPending(mediaServerId, rtpServer.getStream(), null, rtpServer.getSsrc(),
+                InviteErrorCode.ERROR_FOR_STREAM_TIMEOUT.getCode(), "设备已结束会话(BYE)，但平台未收到媒体流");
         return R.ok();
     }
 

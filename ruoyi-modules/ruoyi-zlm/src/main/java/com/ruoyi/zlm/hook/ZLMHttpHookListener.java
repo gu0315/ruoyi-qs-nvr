@@ -15,8 +15,10 @@ import com.ruoyi.zlm.mediaServer.MediaNotFoundEvent;
 import com.ruoyi.zlm.mediaServer.MediaRecordMp4Event;
 import com.ruoyi.zlm.mediaServer.MediaRtpServerTimeoutEvent;
 import com.ruoyi.zlm.mediaServer.MediaSendRtpStoppedEvent;
+import com.ruoyi.zlm.common.InviteErrorCode;
 import com.ruoyi.zlm.service.IMediaServerService;
 import com.ruoyi.zlm.service.IMediaService;
+import com.ruoyi.zlm.service.IReceiveRtpServerService;
 import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -51,6 +53,9 @@ public class ZLMHttpHookListener {
 
     @Autowired
     private IMediaService mediaService;
+
+    @Autowired
+    private IReceiveRtpServerService receiveRtpServerService;
 
 
     /**
@@ -255,6 +260,10 @@ public class ZLMHttpHookListener {
     @PostMapping(value = "/on_rtp_server_timeout", produces = "application/json;charset=UTF-8")
     public HookResult onRtpServerTimeout(@RequestBody OnRtpServerTimeoutHookParam param) {
         log.info("[ZLM HOOK] rtpServer收流超时：{}->{}->{}({})", param.getMediaServerId(), param.getStream_id(), param.getApp(), param.getSsrc());
+
+        // ZLM 已关闭收流端口，等待中的点播/回放请求不会再收到流，立即结束
+        receiveRtpServerService.cancelPending(param.getMediaServerId(), param.getStream_id(), param.getLocal_port(), null,
+                InviteErrorCode.ERROR_FOR_STREAM_TIMEOUT.getCode(), "媒体服务器收流超时，设备未推流或推流方式与平台不一致");
 
         try {
             MediaRtpServerTimeoutEvent event = new MediaRtpServerTimeoutEvent(this);
